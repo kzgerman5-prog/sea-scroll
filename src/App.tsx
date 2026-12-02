@@ -32,7 +32,8 @@ import {
 import { makeChatLine } from './text';
 import { PIGEON_SVG, PIGEON_UP_SVG, SCROLL_SVG } from './icons';
 import { Logo } from './Logo';
-import { BACKEND_ENABLED, GOOGLE_SIGNIN } from './backend/config';
+import { Capacitor } from '@capacitor/core';
+import { BACKEND_ENABLED, EMAIL_CODE, GOOGLE_SIGNIN } from './backend/config';
 import * as api from './backend/api';
 import { rowToLetter } from './backend/wire';
 import { fetchWind, type WindPoint } from './wind';
@@ -86,6 +87,9 @@ interface ChatMsg {
   from: 'me' | 'them';
   text: string;
 }
+
+/** True inside the installed Android app, false in a browser. */
+const IS_APP = Capacitor.isNativePlatform();
 
 const TABS: [Tab, string][] = [
   ['sky', 'Sky'],
@@ -414,7 +418,12 @@ export default function App() {
     if (!BACKEND_ENABLED) return;
     // A failed Google sign-in returns here with the reason in the address bar. Show it once, then tidy the address.
     const oauthError = api.takeAuthError();
-    if (oauthError) setNotice(`Google sign-in did not work: ${oauthError}`);
+    if (oauthError) setNotice(`Sign-in did not work: ${oauthError}`);
+    // In the Android app, the sign-in email's link opens the app and finishes sign-in here.
+    void api.listenForAppSignIn((message) => {
+      setSigningIn('idle');
+      setNotice(`Sign-in did not work: ${message}. Send a new sign-in email and tap its link.`);
+    });
     let cancelled = false;
     let off: (() => void) | undefined;
     api
@@ -963,25 +972,29 @@ export default function App() {
       {signingIn === 'sent' || signingIn === 'checking' ? (
         <>
           <p>
-            A sign-in email is on its way to <strong>{signInEmail.trim()}</strong>. Type the code from it here
-            (or open its link in this same browser).
+            A sign-in email is on its way to <strong>{signInEmail.trim()}</strong>.{' '}
+            {IS_APP
+              ? 'Open it on this phone and tap the link. It brings you back here, signed in.'
+              : 'Open its link in this same browser.'}
           </p>
-          <form className="signin-form" onSubmit={checkSignInCode}>
-            <label>
-              Code from the email
-              <input
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                required
-                value={signInCode}
-                onChange={(e) => setSignInCode(e.target.value)}
-                placeholder="123456"
-              />
-            </label>
-            <button type="submit" disabled={signingIn === 'checking'}>
-              {signingIn === 'checking' ? 'Checking…' : 'Sign in'}
-            </button>
-          </form>
+          {EMAIL_CODE && (
+            <form className="signin-form" onSubmit={checkSignInCode}>
+              <label>
+                Or type the code from the email
+                <input
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  required
+                  value={signInCode}
+                  onChange={(e) => setSignInCode(e.target.value)}
+                  placeholder="123456"
+                />
+              </label>
+              <button type="submit" disabled={signingIn === 'checking'}>
+                {signingIn === 'checking' ? 'Checking…' : 'Sign in'}
+              </button>
+            </form>
+          )}
           <p className="meta">No email after a minute? Check spam, or send it again.</p>
           <button className="ghost" onClick={() => setSigningIn('idle')}>
             Use a different email or send again

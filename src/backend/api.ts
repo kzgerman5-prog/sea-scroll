@@ -101,14 +101,44 @@ export async function signInWithGoogle(): Promise<void> {
 export async function signInWithEmail(email: string): Promise<void> {
   const sb = await getClient();
   // In the installed app the page address is the phone's own (https://localhost), which an email link cannot open.
-  // There the person types the code from the email instead, and the link falls back to the Site URL.
+  // There the link points at the app's own address instead, and Android opens the app (see listenForAppSignIn).
   const { Capacitor } = await import('@capacitor/core');
-  const emailRedirectTo = Capacitor.isNativePlatform() ? undefined : `${window.location.origin}${window.location.pathname}`;
+  const emailRedirectTo = Capacitor.isNativePlatform()
+    ? APP_SIGNIN_URL
+    : `${window.location.origin}${window.location.pathname}`;
   const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo, shouldCreateUser: true } });
   if (error) throw error;
 }
 
-/** Signs in with the 6-digit code from the sign-in email. */
+/** The address the sign-in email sends the Android app back to. Must be on Supabase's redirect allow-list. */
+export const APP_SIGNIN_URL = 'com.gzmedia.seascroll://login';
+
+/**
+ * In the installed app: when the sign-in link opens the app, finish signing in.
+ * The link carries ?code=..., which only this app can exchange (it holds the matching secret from the request).
+ * Calls onError with a readable reason if the link was expired or already used.
+ */
+export async function listenForAppSignIn(onError: (message: string) => void): Promise<void> {
+  const { Capacitor } = await import('@capacitor/core');
+  if (!Capacitor.isNativePlatform()) return;
+  const { App } = await import('@capacitor/app');
+  await App.addListener('appUrlOpen', async ({ url }) => {
+    if (!url.startsWith(APP_SIGNIN_URL)) return;
+    const parsed = new URL(url.replace(/#/, '?').replace(/\?(.*)\?/, '?$1&'));
+    const code = parsed.searchParams.get('code');
+    const problem = parsed.searchParams.get('error_description') ?? parsed.searchParams.get('error');
+    if (problem) {
+      onError(problem.replace(/\+/g, ' '));
+      return;
+    }
+    if (!code) return;
+    const sb = await getClient();
+    const { error } = await sb.auth.exchangeCodeForSession(code);
+    if (error) onError(error.message);
+  });
+}
+
+/** Signs in with the 6-digit code from the sign-in email (needs an email template that shows {{ .Token }}). */
 export async function verifyEmailCode(email: string, code: string): Promise<void> {
   const sb = await getClient();
   const { error } = await sb.auth.verifyOtp({ email, token: code, type: 'email' });
