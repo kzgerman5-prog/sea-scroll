@@ -32,12 +32,13 @@ import {
 import { makeChatLine } from './text';
 import { PIGEON_SVG, PIGEON_UP_SVG, SCROLL_SVG } from './icons';
 import { Logo } from './Logo';
-import { Capacitor } from '@capacitor/core';
+import { IS_APP, buzz, remindOnArrival, setupNative, watchOnline } from './native';
 import { BACKEND_ENABLED, EMAIL_CODE, GOOGLE_SIGNIN } from './backend/config';
 import * as api from './backend/api';
 import { rowToLetter } from './backend/wire';
 import { fetchWind, type WindPoint } from './wind';
 import './extra.css';
+import './life.css';
 
 const MAP_STYLE = 'https://demotiles.maplibre.org/style.json';
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
@@ -88,14 +89,33 @@ interface ChatMsg {
   text: string;
 }
 
-/** True inside the installed Android app, false in a browser. */
-const IS_APP = Capacitor.isNativePlatform();
+/** Small saved settings (pen name, guide seen). Storage can be blocked, so every access is guarded. */
+function readStore(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeStore(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Not saved this time. The app still works.
+  }
+}
 
-const TABS: [Tab, string][] = [
-  ['sky', 'Sky'],
-  ['write', 'Write'],
-  ['inbox', 'Inbox'],
-  ['sent', 'Sent'],
+const TABS: [Tab, string, string][] = [
+  ['sky', 'Sky', '🕊️'],
+  ['write', 'Write', '✍️'],
+  ['inbox', 'Inbox', '📬'],
+  ['sent', 'Sent', '📤'],
+];
+
+const GUIDE: { art: string; title: string; text: string }[] = [
+  { art: '✍️ → 🕊️', title: 'Write to a stranger', text: 'Type or handwrite a letter. Nobody picks who gets it: it flies off somewhere new.' },
+  { art: '🕊️ … 🌊 📜', title: 'It travels for real', text: 'Pigeons fly over land. At the coast they hand over to a sea scroll. A trip takes up to 7 days.' },
+  { art: '📍 ✋', title: 'Catch what passes you', text: 'When a letter passes your region, keep it (it stops) or take a copy (it flies on). Then you can reply.' },
 ];
 
 const DEFAULT_NODE = Math.max(0, NODES.findIndex((n) => n.name === 'London'));
@@ -264,6 +284,36 @@ function DrawPad({ onChange }: { onChange: (url: string | undefined) => void }) 
   );
 }
 
+/** A progress bar with the pigeon or sea scroll riding along it. */
+function Ride({ pct, how }: { pct: number; how: Transport }) {
+  const p = Math.max(0, Math.min(100, pct));
+  return (
+    <div className="ride" role="progressbar" aria-valuenow={Math.round(p)} aria-valuemin={0} aria-valuemax={100}>
+      <div className="bar">
+        <div style={{ width: `${p}%` }} />
+      </div>
+      <span className={'rider ' + how} style={{ left: `${p}%` }} aria-hidden>
+        {how === 'pigeon' ? '🕊️' : '📜'}
+      </span>
+      <span className="ride-end" aria-hidden>
+        🏁
+      </span>
+    </div>
+  );
+}
+
+/** A little moving picture for empty pages: a pigeon flying over waves and a bobbing sea scroll. */
+function Scene() {
+  return (
+    <div className="scene" aria-hidden>
+      <span className="scene-sun">☀️</span>
+      <span className="scene-pigeon">🕊️</span>
+      <span className="scene-scroll">📜</span>
+      <div className="scene-sea" />
+    </div>
+  );
+}
+
 export default function App() {
   const [nodeId, setNodeId] = useState(loadNodeId);
   const me = NODES[nodeId];
@@ -316,6 +366,27 @@ export default function App() {
   const lastSpawnRef = useRef(Date.now());
   const [reports, setReports] = useState<string[]>(loadReports);
   const [notice, setNotice] = useState('');
+  const [arrival, setArrival] = useState('');
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [online, setOnline] = useState(true);
+  const [penName, setPenNameState] = useState(() => readStore('seascroll.penName') ?? '');
+  const setPenName = (v: string) => {
+    setPenNameState(v);
+    writeStore('seascroll.penName', v);
+  };
+  // The welcome guide shows once, on the first visit.
+  const [guideStep, setGuideStep] = useState<number | null>(() => (readStore('seascroll.guideSeen') ? null : 0));
+  const closeGuide = () => {
+    setGuideStep(null);
+    writeStore('seascroll.guideSeen', '1');
+  };
+  // The short "off it goes" animation after sending.
+  const [launch, setLaunch] = useState<{ how: Transport; dest: string } | null>(null);
+  useEffect(() => {
+    if (!launch) return;
+    const t = setTimeout(() => setLaunch(null), 2200);
+    return () => clearTimeout(t);
+  }, [launch]);
   const [mapReady, setMapReady] = useState(false);
   const [wind, setWind] = useState(false);
   const [windPoints, setWindPoints] = useState<WindPoint[]>([]);
@@ -464,11 +535,43 @@ export default function App() {
     return () => clearInterval(id);
   }, [serverMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The profile keeps your region node only (never your exact position).
+  // The profile keeps your pen name and region node only (never your exact position).
   useEffect(() => {
     if (!serverMode) return;
-    api.saveProfile('Anonymous', meRef.current.id).catch(() => undefined);
-  }, [serverMode, nodeId]); // eslint-disable-line react-hooks/exhaustive-deps
+    const t = setTimeout(() => {
+      api.saveProfile(penName.trim() || 'Anonymous', meRef.current.id).catch((e: Error) => {
+        if (/postmaster/i.test(e.message)) setNotice('That pen name is reserved. Pick another one.');
+      });
+    }, 800);
+    return () => clearTimeout(t);
+  }, [serverMode, nodeId, penName]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Phone setup: status bar, back button (closes the open sheet first, then goes back a page), connection watch.
+  const sheetOpenRef = useRef(false);
+  sheetOpenRef.current = sheetOpen || guideStep !== null;
+  useEffect(() => {
+    void setupNative(() => {
+      if (sheetOpenRef.current) {
+        setSheetOpen(false);
+        setGuideStep(null);
+        return true;
+      }
+      if (window.location.pathname !== '/sky' && window.history.length > 1) {
+        window.history.back();
+        return true;
+      }
+      return false;
+    });
+    return watchOnline(setOnline);
+  }, []);
+
+  // Messages fade away on their own after a few seconds.
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), 6000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
 
   // An open chat refreshes every 4 seconds.
   useEffect(() => {
@@ -505,6 +608,27 @@ export default function App() {
   const mine = letters.filter((l) => l.owner === 'me').sort((a, b) => b.departAt - a.departAt);
   const visibleKey = visible.map((l) => l.id).join(',');
   const hasContent = compose === 'draw' ? !!drawing : draft.trim().length > 0;
+
+  // When a new letter starts passing your region, say so (and buzz the phone).
+  const seenNearbyRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ids = claimable.map((l) => l.id);
+    if (seenNearbyRef.current === null) {
+      seenNearbyRef.current = new Set(ids);
+      return;
+    }
+    const fresh = claimable.filter((l) => !seenNearbyRef.current!.has(l.id));
+    ids.forEach((id) => seenNearbyRef.current!.add(id));
+    if (fresh.length === 0) return;
+    const l = fresh[0];
+    setArrival(`${icon(transportAt(l, nowRef.current))} A ${tname(transportAt(l, nowRef.current))} from ${l.originName} is passing ${me.name}!`);
+    buzz('light');
+  }, [claimable.map((l) => l.id).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!arrival) return;
+    const t = setTimeout(() => setArrival(''), 5000);
+    return () => clearTimeout(t);
+  }, [arrival]);
 
   // Wind: fetched only when the overlay is switched on (cached for 30 minutes).
   useEffect(() => {
@@ -579,7 +703,7 @@ export default function App() {
         entry.el.innerHTML = tr === 'pigeon' ? (frame ? PIGEON_SVG : PIGEON_UP_SVG) : SCROLL_SVG;
         entry.tr = key;
       }
-      entry.el.className = 'marker' + (l.owner === 'me' ? ' mine' : '');
+      entry.el.className = 'marker ' + tr + (l.owner === 'me' ? ' mine' : '');
       entry.el.title = `${tname(tr)} · ${l.originName} → ${l.destName}`;
       entry.marker.setLngLat(ll);
     }
@@ -763,6 +887,7 @@ export default function App() {
         return;
       }
       claimedRef.current.add(l.id);
+      buzz('success');
       await Promise.all([syncInbox(), syncLetters()]);
       setNotice(
         mode === 'kept'
@@ -786,6 +911,7 @@ export default function App() {
       drawing: l.drawing,
       chain: l.chain ?? 0,
     };
+    buzz('success');
     setInbox((i) => [item, ...i]);
     setLetters((ls) =>
       ls.map((x) => (x.id !== l.id ? x : mode === 'kept' ? { ...x, stoppedAt: t } : { ...x, copiedByMe: true })),
@@ -825,6 +951,9 @@ export default function App() {
       setDrawing(undefined);
       setPadKey((k) => k + 1);
       goTo('sent');
+      setLaunch({ how: mode, dest: l.destName });
+      buzz('success');
+      void remindOnArrival(l.id, l.destName, l.arriveAt, mode === 'pigeon' ? 'letter' : 'sea scroll');
       const handover = l.legs[0].transport === 'pigeon' && l.legs.some((g) => g.transport === 'scroll');
       setNotice(
         handover
@@ -967,7 +1096,7 @@ export default function App() {
   // ---- render helpers ----
   const signInPrompt = (
     <div className="empty signin">
-      <p className="empty-art">🕊️ … 📜 …</p>
+      <Scene />
       <p>Sign in to send letters, receive them, and keep or copy the ones that pass you.</p>
       {signingIn === 'sent' || signingIn === 'checking' ? (
         <>
@@ -1121,7 +1250,7 @@ export default function App() {
       </label>
       {claimable.length === 0 && (
         <div className="empty">
-          <p className="empty-art">🕊️ … 📜 …</p>
+          <Scene />
           <p>Nothing is passing {me.name} right now.</p>
           {BACKEND_ENABLED ? (
             <p className="meta">Letters appear here as real ones travel past you.</p>
@@ -1185,9 +1314,7 @@ export default function App() {
             {selected.legs.length} leg{selected.legs.length > 1 ? 's' : ''} · about{' '}
             {Math.round(haversineKm(selected.origin, selected.dest))} km straight-line
           </p>
-          <div className="bar">
-            <div style={{ width: `${progressOf(selected, now) * 100}%` }} />
-          </div>
+          <Ride pct={progressOf(selected, now) * 100} how={transportAt(selected, now)} />
           <p className="meta">Arrives in {fmtDuration(selected.arriveAt - now)}</p>
         </article>
       )}
@@ -1232,7 +1359,14 @@ export default function App() {
   const inboxPage = (
     <>
       <h2>Inbox</h2>
-      {inbox.length === 0 && <p>No letters yet. Keep or copy one from the Sky page.</p>}
+      {inbox.length === 0 && (
+        <div className="empty">
+          <Scene />
+          <p>No letters yet.</p>
+          <p className="meta">When a letter passes {me.name}, keep or copy it from the Sky page and it lands here.</p>
+          <button onClick={() => goTo('sky')}>🕊️ Look at the sky</button>
+        </div>
+      )}
       {inbox.map((item) => (
         <article className="card reveal" key={item.id}>
           <p className="who">
@@ -1279,7 +1413,14 @@ export default function App() {
   const sentPage = (
     <>
       <h2>Sent</h2>
-      {mine.length === 0 && <p>You have not sent anything yet.</p>}
+      {mine.length === 0 && (
+        <div className="empty">
+          <Scene />
+          <p>You have not sent anything yet.</p>
+          <p className="meta">Write to a stranger. A pigeon or a sea scroll carries it somewhere new.</p>
+          <button onClick={() => goTo('write')}>✍️ Write a letter</button>
+        </div>
+      )}
       {mine.map((l) => {
         const st = statusOf(l, now);
         return (
@@ -1298,9 +1439,7 @@ export default function App() {
             <Stamp hours={(l.arriveAt - l.departAt) / H} label="planned" />
             {st === 'travelling' && (
               <>
-                <div className="bar">
-                  <div style={{ width: `${progressOf(l, now) * 100}%` }} />
-                </div>
+                <Ride pct={progressOf(l, now) * 100} how={transportAt(l, now)} />
                 <p className="meta">Arrives in {fmtDuration(l.arriveAt - now)}</p>
               </>
             )}
@@ -1320,39 +1459,55 @@ export default function App() {
     </>
   );
 
+  const accountName = account?.name ?? '';
   return (
-    <div className={'app page-' + tab}>
+    <div className={'app page-' + tab + (IS_APP ? ' native' : '')}>
       <header className="top doodle">
         <div className="brand">
-          <Logo height={56} />
+          <Logo height={44} />
           <div>
             <h1>Sea Scroll</h1>
             <p className="tag">letters on the wind and the waves</p>
           </div>
         </div>
-        <div className="controls">
-          <div className="stack">
+        <button className="region-chip ghost" onClick={() => setSheetOpen((o) => !o)} aria-expanded={sheetOpen}>
+          📍 {me.name} <span aria-hidden>{sheetOpen ? '▴' : '▾'}</span>
+        </button>
+        <div className="waves" aria-hidden />
+      </header>
+
+      {sheetOpen && (
+        <section className="sheet doodle" aria-label="Your settings">
+          <label>
+            Your region
+            <input
+              className="region-input"
+              list="node-list"
+              value={regionQuery}
+              onChange={(e) => chooseRegion(e.target.value)}
+              placeholder="Search a city…"
+            />
+            <datalist id="node-list">
+              {NODES.map((n) => (
+                <option key={n.id} value={n.label} />
+              ))}
+            </datalist>
+          </label>
+          <button onClick={locate} disabled={locating}>
+            {locating ? 'Finding you…' : '📍 Use my location'}
+          </button>
+          {serverMode && (
             <label>
-              Your region
+              Your pen name (shown on your letters)
               <input
                 className="region-input"
-                list="node-list"
-                value={regionQuery}
-                onChange={(e) => chooseRegion(e.target.value)}
-                placeholder="Search a city…"
+                value={penName}
+                maxLength={40}
+                placeholder="Anonymous"
+                onChange={(e) => setPenName(e.target.value)}
               />
-              <datalist id="node-list">
-                {NODES.map((n) => (
-                  <option key={n.id} value={n.label} />
-                ))}
-              </datalist>
             </label>
-            <div className="locate-row">
-              <button onClick={locate} disabled={locating}>
-                {locating ? 'Finding you…' : '📍 Use my location'}
-              </button>
-            </div>
-          </div>
+          )}
           {DEV_TOOLS && (
             <label>
               Clock speed
@@ -1365,40 +1520,55 @@ export default function App() {
               </select>
             </label>
           )}
-        </div>
-        {BACKEND_ENABLED && (
-          <div className="account">
-            {account ? (
+          <div className="row between">
+            {BACKEND_ENABLED && account ? (
               <>
-                <span className="meta">Signed in as {account.name}</span>
+                <span className="meta">Signed in as {accountName}</span>
                 <button className="ghost" onClick={() => void api.signOut()}>
                   Sign out
                 </button>
               </>
             ) : (
-              <span className="meta">Not signed in</span>
+              <span className="meta">{BACKEND_ENABLED ? 'Not signed in' : 'Prototype: letters stay on this device'}</span>
             )}
           </div>
-        )}
-      </header>
+          <div className="row between">
+            <button className="ghost" onClick={() => setGuideStep(0)}>
+              ❓ How it works
+            </button>
+            <button onClick={() => setSheetOpen(false)}>Done</button>
+          </div>
+        </section>
+      )}
 
       <nav className="pages" aria-label="Pages">
-        {TABS.map(([key, label]) => (
-          <NavLink key={key} to={`/${key}`}>
-            {label}
+        {TABS.map(([key, label, emoji]) => (
+          <NavLink key={key} to={`/${key}`} onClick={() => buzz('light')}>
+            <span className="tab-icon" aria-hidden>
+              {emoji}
+            </span>
+            <span className="tab-label">{label}</span>
+            {key === 'sky' && claimable.length > 0 && <span className="badge">{claimable.length}</span>}
           </NavLink>
         ))}
       </nav>
 
+      {!online && <p className="offline">You are offline. Letters will move again when you reconnect.</p>}
+
       <main className={'layout' + (tab === 'sky' ? '' : ' no-map')}>
         <section className="map-wrap doodle">
           <div ref={mapEl} className="map" />
+          <div className="clouds" aria-hidden>
+            <span>☁️</span>
+            <span>☁️</span>
+            <span>☁️</span>
+          </div>
           <div className="clock">
-            {new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {visible.length} shown
+            {new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {visible.length} in the air
           </div>
           <label className="wind-toggle">
             <input type="checkbox" checked={wind} onChange={(e) => setWind(e.target.checked)} />
-            Show wind
+            Wind
           </label>
           <div className="legend">
             🕊️ pigeon · <span className="scroll-dot">📜 sea scroll</span> · 🟥 you
@@ -1406,7 +1576,6 @@ export default function App() {
         </section>
 
         <section className="panel doodle">
-          {notice && <p className="notice">{notice}</p>}
           {needsSignIn ? (
             authChecked ? (
               signInPrompt
@@ -1414,17 +1583,66 @@ export default function App() {
               <p className="meta">Checking sign-in…</p>
             )
           ) : (
-            <Routes>
-              <Route path="/" element={<Navigate to="/sky" replace />} />
-              <Route path="/sky" element={skyPage} />
-              <Route path="/write" element={writePage} />
-              <Route path="/inbox" element={inboxPage} />
-              <Route path="/sent" element={sentPage} />
-              <Route path="*" element={<Navigate to="/sky" replace />} />
-            </Routes>
+            <div className="page-anim" key={tab}>
+              <Routes>
+                <Route path="/" element={<Navigate to="/sky" replace />} />
+                <Route path="/sky" element={skyPage} />
+                <Route path="/write" element={writePage} />
+                <Route path="/inbox" element={inboxPage} />
+                <Route path="/sent" element={sentPage} />
+                <Route path="*" element={<Navigate to="/sky" replace />} />
+              </Routes>
+            </div>
           )}
         </section>
       </main>
+
+      <div className="toasts" aria-live="polite">
+        {arrival && (
+          <button className="toast arrival" onClick={() => { setArrival(''); goTo('sky'); }}>
+            {arrival}
+          </button>
+        )}
+        {notice && (
+          <button className="toast" onClick={() => setNotice('')}>
+            {notice}
+          </button>
+        )}
+      </div>
+
+      {launch && (
+        <div className="launch" aria-live="polite">
+          <div className="launch-sky">
+            <span className={'launch-flyer ' + launch.how}>{launch.how === 'pigeon' ? '🕊️' : '📜'}</span>
+          </div>
+          <p>Off it goes to {launch.dest}!</p>
+        </div>
+      )}
+
+      {guideStep !== null && (
+        <div className="guide-backdrop" role="dialog" aria-modal="true" aria-label="How Sea Scroll works">
+          <div className="guide doodle" key={guideStep}>
+            <p className="guide-art">{GUIDE[guideStep].art}</p>
+            <h2>{GUIDE[guideStep].title}</h2>
+            <p>{GUIDE[guideStep].text}</p>
+            <div className="dots" aria-hidden>
+              {GUIDE.map((_, i) => (
+                <span key={i} className={i === guideStep ? 'on' : ''} />
+              ))}
+            </div>
+            <div className="row between">
+              <button className="ghost" onClick={closeGuide}>
+                Skip
+              </button>
+              <button
+                onClick={() => (guideStep < GUIDE.length - 1 ? setGuideStep(guideStep + 1) : closeGuide())}
+              >
+                {guideStep < GUIDE.length - 1 ? 'Next' : 'Start writing'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
