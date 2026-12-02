@@ -1,0 +1,6 @@
+{
+  "appId": "com.gzmedia.seascroll",
+  "appName": "Sea Scroll",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false }
+}

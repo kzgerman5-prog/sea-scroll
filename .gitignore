@@ -1,0 +1,15 @@
+node_modules
+dist
+.env
+.env.local
+.env.postmaster
+*.log
+
+# Generated planner test cases (rebuilt by npm run test:db)
+supabase/tests/generated/
+
+# Never commit secrets
+.env*
+!.env.example
+!.env.postmaster.example
+.vercel
