@@ -8,7 +8,6 @@
     "scheme": "seascroll",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon",
       "bundleIdentifier": "com.gzmedia.seascroll"
     },
     "android": {

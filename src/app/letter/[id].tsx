@@ -22,7 +22,9 @@ export default function OpenLetter() {
   const block = useSea((s) => s.block);
   const [sealed, setSealed] = useState(!!l && !l.openedAt && !l.mine);
   const [reported, setReported] = useState(false);
-  useEffect(() => useSea.getState().clearJustLanded(), []);
+  useEffect(() => {
+    useSea.getState().clearJustLanded();
+  }, []);
 
   const unroll = useSharedValue(sealed ? 0 : 1);
   const seal = useSharedValue(1);
