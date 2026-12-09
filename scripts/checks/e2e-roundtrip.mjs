@@ -1,0 +1,20 @@
+// Round-trip test of the encryption scheme with the same libraries (node).
+import nacl from 'tweetnacl';
+import util from 'tweetnacl-util';
+import { scryptAsync } from '@noble/hashes/scrypt.js';
+const { decodeBase64, decodeUTF8, encodeBase64, encodeUTF8 } = util;
+const a = nacl.box.keyPair(), b = nacl.box.keyPair(), eve = nacl.box.keyPair();
+const nonce = nacl.randomBytes(24);
+const msg = JSON.stringify({ body: 'hi from mumbai 🌧️', photoKeys: ['k1'] });
+const box = nacl.box(decodeUTF8(msg), nonce, b.publicKey, a.secretKey);
+const byB = encodeUTF8(nacl.box.open(box, nonce, a.publicKey, b.secretKey));
+const byA = encodeUTF8(nacl.box.open(box, nonce, b.publicKey, a.secretKey));
+const byEve = nacl.box.open(box, nonce, a.publicKey, eve.secretKey);
+console.log('recipient reads:', byB === msg, '| sender reads own copy:', byA === msg, '| outsider blocked:', byEve === null);
+const t = Date.now(); const k = await scryptAsync('correct horse', 'seascroll:uid', { N: 2 ** 15, r: 8, p: 1, dkLen: 32 });
+const n2 = nacl.randomBytes(24); const bk = nacl.secretbox(a.secretKey, n2, k);
+const wrong = await scryptAsync('wrong', 'seascroll:uid', { N: 2 ** 15, r: 8, p: 1, dkLen: 32 });
+console.log('backup restores with password:', encodeBase64(nacl.secretbox.open(bk, n2, k)) === encodeBase64(a.secretKey), '| wrong password fails:', nacl.secretbox.open(bk, n2, wrong) === null, `| scrypt ${Date.now() - t}ms x2`);
+const photo = nacl.randomBytes(5000), pk = nacl.randomBytes(32), pn = nacl.randomBytes(24);
+const sealed = nacl.secretbox(photo, pn, pk);
+console.log('photo round trip:', Buffer.from(nacl.secretbox.open(sealed, pn, pk)).equals(Buffer.from(photo)));

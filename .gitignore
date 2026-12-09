@@ -1,15 +1,47 @@
-node_modules
-dist
-.env
-.env.local
-.env.postmaster
-*.log
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
 
-# Generated planner test cases (rebuilt by npm run test:db)
-supabase/tests/generated/
+# dependencies
+node_modules/
 
-# Never commit secrets
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+example
+
+# generated native folders
+/ios
+/android
+
+# secrets
 .env*
 !.env.example
-!.env.postmaster.example
-.vercel
