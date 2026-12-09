@@ -80,7 +80,10 @@ Deno.serve(async (req) => {
   const key = Deno.env.get('GEMINI_API_KEY');
   if (!key) return new Response('GEMINI_API_KEY is not set', { status: 500 });
 
-  const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+  // Supabase provides the server key under one of these names, depending on the project's key setup.
+  const serverKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SECRET_KEY');
+  if (!serverKey) return new Response('no server key in the function environment', { status: 500 });
+  const db = createClient(Deno.env.get('SUPABASE_URL')!, serverKey, { auth: { persistSession: false } });
   const { data: jobs, error } = await db.rpc('claim_ai_jobs', { p_limit: 10 });
   if (error) return new Response(`claim failed: ${error.message}`, { status: 500 });
 
