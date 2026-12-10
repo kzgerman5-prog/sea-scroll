@@ -21,6 +21,7 @@ export function seaStyle(dark: boolean): StyleSpecification {
       omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
       // India's official boundary (Survey of India, via DataMeet). Drawn instead of the map's own
       // lines along India's edge, as Indian law requires for maps shown in India.
+      indiaZone: { type: 'geojson', data: indiaZone as GeoJSON.Feature },
       india: {
         type: 'geojson',
         data: indiaBorder as GeoJSON.Feature,
@@ -29,6 +30,19 @@ export function seaStyle(dark: boolean): StyleSpecification {
     },
     layers: [
       { id: 'paper', type: 'background', paint: { 'background-color': c.land } },
+      // Country borders come first, so the India layers below can cover them.
+      {
+        id: 'borders',
+        type: 'line',
+        source: 'omt',
+        'source-layer': 'boundary',
+        filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]],
+        paint: { 'line-color': c.border, 'line-width': 1.3 },
+      },
+      // India, as Indian law requires: a land-coloured cover over India's official territory (widened
+      // ~12 km) hides the map's own lines there, including the Line of Control and the Line of Actual
+      // Control. India's official boundary is then drawn on top. Water is drawn after, so lakes show.
+      { id: 'india-cover', type: 'fill', source: 'indiaZone', paint: { 'fill-color': c.land } },
       {
         id: 'parks',
         type: 'fill',
@@ -46,16 +60,6 @@ export function seaStyle(dark: boolean): StyleSpecification {
         source: 'omt',
         'source-layer': 'water',
         paint: { 'line-color': c.coast, 'line-width': ['interpolate', ['linear'], ['zoom'], 1, 0.6, 6, 1.6], 'line-opacity': 0.75 },
-      },
-      {
-        id: 'borders',
-        type: 'line',
-        source: 'omt',
-        'source-layer': 'boundary',
-        // Country borders everywhere except along and inside India's official boundary, where the
-        // india-border layer is drawn instead (so no Line of Control or Line of Actual Control shows).
-        filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1], ['!', ['within', indiaZone as GeoJSON.Feature]]],
-        paint: { 'line-color': c.border, 'line-width': 1.3 },
       },
       {
         id: 'countries',
