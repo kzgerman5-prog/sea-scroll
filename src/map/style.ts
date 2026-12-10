@@ -2,6 +2,9 @@ import type { StyleSpecification } from '@maplibre/maplibre-react-native';
 
 import type { LngLat } from '@/lib/geo';
 
+import indiaBorder from './data/india-border.json';
+import indiaZone from './data/india-zone.json';
+
 /**
  * A hand-drawn looking world map built from OpenFreeMap's free vector tiles (no key, no billing).
  * Paper-coloured land, flat blue sea, dashed country borders, and only the bigger labels.
@@ -16,6 +19,13 @@ export function seaStyle(dark: boolean): StyleSpecification {
     glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: {
       omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
+      // India's official boundary (Survey of India, via DataMeet). Drawn instead of the map's own
+      // lines along India's edge, as Indian law requires for maps shown in India.
+      india: {
+        type: 'geojson',
+        data: indiaBorder as GeoJSON.Feature,
+        attribution: '<a href="https://github.com/datameet/maps">India boundary © DataMeet</a> (CC BY 4.0)',
+      },
     },
     layers: [
       { id: 'paper', type: 'background', paint: { 'background-color': c.land } },
@@ -28,6 +38,8 @@ export function seaStyle(dark: boolean): StyleSpecification {
         paint: { 'fill-color': c.park, 'fill-opacity': 0.6 },
       },
       { id: 'sea', type: 'fill', source: 'omt', 'source-layer': 'water', paint: { 'fill-color': c.sea } },
+      // Drawn under the coastline so it only shows on land.
+      { id: 'india-border', type: 'line', source: 'india', paint: { 'line-color': c.border, 'line-width': 1.3 } },
       {
         id: 'coast',
         type: 'line',
@@ -40,8 +52,10 @@ export function seaStyle(dark: boolean): StyleSpecification {
         type: 'line',
         source: 'omt',
         'source-layer': 'boundary',
-        filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]],
-        paint: { 'line-color': c.border, 'line-width': 1.2, 'line-dasharray': [3, 3] },
+        // Country borders everywhere except along and inside India's official boundary, where the
+        // india-border layer is drawn instead (so no Line of Control or Line of Actual Control shows).
+        filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1], ['!', ['within', indiaZone as GeoJSON.Feature]]],
+        paint: { 'line-color': c.border, 'line-width': 1.3 },
       },
       {
         id: 'countries',

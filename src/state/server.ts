@@ -30,7 +30,7 @@ export async function signInAsGuest(): Promise<string> {
 /** Google sign-in. On phones it opens a secure browser sheet and comes back to the app. */
 export async function signInWithGoogle(): Promise<string | null> {
   if (Platform.OS === 'web') {
-    const { error } = await db().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${window.location.origin}/welcome` } });
+    const { error } = await db().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${window.location.origin}${process.env.EXPO_BASE_URL ?? ''}/welcome` } });
     if (error) throw error;
     return null; // the page navigates to Google and comes back signed in
   }

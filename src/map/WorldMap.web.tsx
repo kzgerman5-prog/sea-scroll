@@ -10,7 +10,7 @@ import { MARKER_EMOJI, routeGeoJSON, seaStyle, type MapMarker, type WorldMapProp
 
 // The map's background worker is served from public/ (copied there on install), because the
 // bundler cannot follow the library's own worker address.
-setWorkerUrl('/maplibre-gl-worker.mjs');
+setWorkerUrl(`${process.env.EXPO_BASE_URL ?? ''}/maplibre-gl-worker.mjs`);
 
 const RING: Record<string, string> = { me: '#E86A5C', ai: '#B9A6E3', person: '#F2B33D' };
 const FACE = ['#F2B33D', '#8EC5D6', '#E86A5C', '#7DB36B', '#B9A6E3', '#F3C9A8', '#F6D365'];
